@@ -1,0 +1,957 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Secure Data Packet Simulator</title>
+{% load static %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&family=Rajdhani:wght@400;600;700&display=swap');
+
+  :root {
+    --bg: #050c12;
+    --panel: #091622;
+    --panel2: #0d1f30;
+    --accent: #00d4ff;
+    --accent2: #00ff88;
+    --danger: #ff4444;
+    --warn: #ffaa00;
+    --text: #c8e8f8;
+    --dim: #4a7a9a;
+    --border: #1a3a55;
+    --glow: 0 0 12px #00d4ff66;
+    --glow2: 0 0 12px #00ff8866;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--bg); color:var(--text); font-family:'Rajdhani',sans-serif; overflow-x:hidden; }
+  
+  /* SCANLINE effect */
+  body::before {
+    content:''; position:fixed; top:0; left:0; width:100%; height:100%; pointer-events:none; z-index:9999;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px);
+  }
+
+  /* HEADER */
+  .header {
+    display:flex; align-items:center; justify-content:space-between;
+    padding:10px 20px; background:var(--panel);
+    border-bottom:2px solid var(--accent); box-shadow:0 0 20px #00d4ff33;
+  }
+  .logo { font-family:'Orbitron',monospace; font-size:1.1rem; font-weight:900; color:var(--accent); letter-spacing:3px; }
+  .logo span { color:var(--accent2); }
+  .header-status { display:flex; gap:15px; font-family:'Share Tech Mono',monospace; font-size:0.75rem; }
+  .status-dot { width:8px; height:8px; border-radius:50%; background:var(--accent2); display:inline-block;
+    animation:pulse 1.5s infinite; margin-right:5px; }
+  @keyframes pulse { 0%,100%{opacity:1;box-shadow:0 0 6px var(--accent2)} 50%{opacity:0.4;box-shadow:none} }
+
+  /* MAIN LAYOUT */
+  .main { display:grid; grid-template-columns:300px 1fr 300px; grid-template-rows:auto 1fr; gap:0; height:calc(100vh - 52px); }
+
+  /* PANELS */
+  .panel { background:var(--panel); border:1px solid var(--border); }
+  .panel-header {
+    background:var(--panel2); padding:8px 14px; font-family:'Orbitron',monospace;
+    font-size:0.65rem; letter-spacing:2px; color:var(--accent); border-bottom:1px solid var(--border);
+    display:flex; align-items:center; gap:8px;
+  }
+  .panel-icon { font-size:1rem; }
+  .panel-body { padding:12px; overflow-y:auto; height:calc(100% - 35px); }
+
+  /* LEFT PANEL - Node Picker */
+  .left-panel { grid-column:1; grid-row:1/3; border-right:2px solid var(--border); display:flex; flex-direction:column; }
+  .left-panel .panel-body { flex:1; overflow-y:auto; }
+
+  /* CENTER - Network Canvas */
+  .center-top { grid-column:2; grid-row:1; height:55vh; border-bottom:2px solid var(--border); position:relative; }
+  .center-bottom { grid-column:2; grid-row:2; overflow-y:auto; }
+
+  /* RIGHT PANEL - Config */
+  .right-panel { grid-column:3; grid-row:1/3; border-left:2px solid var(--border); display:flex; flex-direction:column; }
+
+  /* NETWORK CANVAS */
+  #cy { width:100%; height:100%; background:var(--bg); }
+  .canvas-overlay {
+    position:absolute; top:10px; left:10px; display:flex; gap:8px; z-index:10;
+  }
+  .canvas-btn {
+    background:var(--panel2); border:1px solid var(--accent); color:var(--accent);
+    padding:5px 12px; font-family:'Rajdhani',sans-serif; font-size:0.8rem; font-weight:700;
+    cursor:pointer; letter-spacing:1px; transition:all 0.2s;
+  }
+  .canvas-btn:hover { background:var(--accent); color:var(--bg); box-shadow:var(--glow); }
+  .canvas-btn.active { background:var(--accent); color:var(--bg); }
+
+  /* NODE LIST */
+  .node-item {
+    display:flex; align-items:center; gap:10px; padding:8px 10px; margin-bottom:6px;
+    background:var(--panel2); border:1px solid var(--border); cursor:pointer;
+    transition:all 0.2s; border-radius:2px;
+  }
+  .node-item:hover { border-color:var(--accent); box-shadow:var(--glow); }
+  .node-item.selected { border-color:var(--accent2); background:#0d2520; box-shadow:var(--glow2); }
+  .node-icon { font-size:1.4rem; }
+  .node-info { flex:1; }
+  .node-name { font-weight:700; font-size:0.9rem; color:var(--accent); }
+  .node-type { font-size:0.7rem; color:var(--dim); font-family:'Share Tech Mono',monospace; }
+  .node-status { font-size:0.6rem; padding:2px 6px; border-radius:10px; font-weight:700; }
+  .ns-online { background:#00ff8820; color:var(--accent2); border:1px solid var(--accent2); }
+  .ns-offline { background:#ff444420; color:var(--danger); border:1px solid var(--danger); }
+
+  /* FORM CONTROLS */
+  .ctrl-group { margin-bottom:12px; }
+  .ctrl-label { font-size:0.72rem; color:var(--dim); letter-spacing:1px; text-transform:uppercase; margin-bottom:4px; font-family:'Share Tech Mono',monospace; }
+  .ctrl-input, .ctrl-select {
+    width:100%; background:var(--bg); border:1px solid var(--border); color:var(--text);
+    padding:7px 10px; font-family:'Rajdhani',sans-serif; font-size:0.9rem;
+    transition:border 0.2s; outline:none;
+  }
+  .ctrl-input:focus, .ctrl-select:focus { border-color:var(--accent); box-shadow:var(--glow); }
+  .ctrl-select option { background:var(--panel); }
+  .ctrl-range { width:100%; accent-color:var(--accent); }
+  .ctrl-range-val { color:var(--accent); font-family:'Share Tech Mono',monospace; font-size:0.8rem; }
+
+  /* CHECKBOXES */
+  .ctrl-check { display:flex; align-items:center; gap:8px; cursor:pointer; }
+  .ctrl-check input { accent-color:var(--accent); width:14px; height:14px; }
+
+  /* SIMULATE BUTTON */
+  .sim-btn {
+    width:100%; padding:12px; background:linear-gradient(135deg, #00d4ff22, #00ff8822);
+    border:2px solid var(--accent); color:var(--accent); font-family:'Orbitron',monospace;
+    font-size:0.8rem; font-weight:700; letter-spacing:3px; cursor:pointer; transition:all 0.3s;
+    text-transform:uppercase; margin-top:10px;
+  }
+  .sim-btn:hover { background:linear-gradient(135deg, #00d4ff44, #00ff8844); box-shadow:var(--glow); transform:translateY(-1px); }
+  .sim-btn:active { transform:translateY(0); }
+
+  /* RESULTS / LOG */
+  .log-container { font-family:'Share Tech Mono',monospace; font-size:0.75rem; padding:10px; }
+  .log-line { padding:3px 0; border-bottom:1px solid #0d1f30; display:flex; align-items:flex-start; gap:8px; }
+  .log-time { color:var(--dim); min-width:60px; }
+  .log-type { min-width:70px; font-weight:700; }
+  .lt-info { color:var(--accent); }
+  .lt-ok { color:var(--accent2); }
+  .lt-warn { color:var(--warn); }
+  .lt-err { color:var(--danger); }
+  .log-msg { color:var(--text); flex:1; }
+
+  /* STAT CARDS */
+  .stats-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:10px; }
+  .stat-card {
+    background:var(--panel2); border:1px solid var(--border); padding:10px;
+    text-align:center; position:relative; overflow:hidden;
+  }
+  .stat-card::before {
+    content:''; position:absolute; top:0; left:0; right:0; height:2px;
+    background:linear-gradient(90deg, transparent, var(--accent), transparent);
+  }
+  .stat-val { font-family:'Orbitron',monospace; font-size:1.5rem; font-weight:700; color:var(--accent); }
+  .stat-val.green { color:var(--accent2); }
+  .stat-val.red { color:var(--danger); }
+  .stat-val.warn { color:var(--warn); }
+  .stat-lbl { font-size:0.65rem; color:var(--dim); letter-spacing:1px; margin-top:3px; }
+
+  /* PACKET VISUALIZER */
+  .packet-strip { display:flex; flex-wrap:wrap; gap:4px; padding:10px; }
+  .pkt {
+    padding:4px 8px; border:1px solid; font-family:'Share Tech Mono',monospace;
+    font-size:0.65rem; border-radius:2px; transition:all 0.3s; cursor:default;
+    position:relative;
+  }
+  .pkt-ok { border-color:var(--accent2); color:var(--accent2); background:#00ff8808; }
+  .pkt-lost { border-color:var(--danger); color:var(--danger); background:#ff444408; text-decoration:line-through; }
+  .pkt-retry { border-color:var(--warn); color:var(--warn); background:#ffaa0008; }
+  .pkt:hover::after {
+    content: attr(data-tip); position:absolute; bottom:calc(100% + 4px); left:0;
+    background:var(--panel); border:1px solid var(--accent); padding:4px 8px;
+    font-size:0.65rem; white-space:nowrap; z-index:100; color:var(--text);
+  }
+
+  /* PATH DISPLAY */
+  .path-display { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:10px; }
+  .path-node {
+    padding:5px 12px; border:1px solid var(--accent); color:var(--accent);
+    font-family:'Share Tech Mono',monospace; font-size:0.75rem; background:var(--panel2);
+    animation: fadeIn 0.3s ease;
+  }
+  .path-arrow { color:var(--dim); font-size:1.2rem; }
+  @keyframes fadeIn { from{opacity:0;transform:translateX(-5px)} to{opacity:1;transform:none} }
+
+  /* SECTION TABS */
+  .tabs { display:flex; border-bottom:1px solid var(--border); }
+  .tab {
+    padding:8px 16px; font-size:0.75rem; font-weight:700; cursor:pointer; letter-spacing:1px;
+    color:var(--dim); border-bottom:2px solid transparent; transition:all 0.2s; font-family:'Orbitron',monospace;
+  }
+  .tab.active { color:var(--accent); border-bottom-color:var(--accent); }
+  .tab-content { display:none; padding:10px; }
+  .tab-content.active { display:block; }
+
+  /* ALGO STEPS */
+  .step-list { max-height:180px; overflow-y:auto; }
+  .step-item { padding:5px 8px; border-left:2px solid var(--border); margin-bottom:4px; font-size:0.72rem; font-family:'Share Tech Mono',monospace; }
+  .step-item:hover { border-left-color:var(--accent); }
+
+  /* SECURITY BADGE */
+  .sec-badge {
+    display:flex; align-items:center; gap:8px; padding:8px 12px; margin:8px 0;
+    border:1px solid; font-size:0.8rem; font-weight:700;
+  }
+  .sec-ok { border-color:var(--accent2); color:var(--accent2); background:#00ff8810; }
+  .sec-alert { border-color:var(--danger); color:var(--danger); background:#ff444410; }
+
+  /* SCROLLBAR */
+  ::-webkit-scrollbar { width:4px; } 
+  ::-webkit-scrollbar-track { background:var(--bg); }
+  ::-webkit-scrollbar-thumb { background:var(--border); }
+  ::-webkit-scrollbar-thumb:hover { background:var(--accent); }
+
+  /* LOADING */
+  .loading { display:none; text-align:center; padding:20px; color:var(--accent); font-family:'Share Tech Mono',monospace; }
+  .loading.show { display:block; }
+  @keyframes spin { to{transform:rotate(360deg)} }
+  .spinner { display:inline-block; width:20px; height:20px; border:2px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:spin 0.8s linear infinite; }
+
+  /* DIVIDER */
+  .divider { border:none; border-top:1px solid var(--border); margin:8px 0; }
+
+  .full-width { grid-column: 1 / -1; }
+  .section-title { font-family:'Orbitron',monospace; font-size:0.6rem; letter-spacing:2px; color:var(--accent); padding:6px 0 4px; border-bottom:1px solid var(--border); margin-bottom:8px; }
+
+  /* ADD NODE FORM */
+  .add-node-form { background:var(--panel2); border:1px solid var(--border); padding:10px; margin-bottom:10px; }
+  .inline-inputs { display:flex; gap:6px; }
+  .inline-inputs .ctrl-input { flex:1; }
+  .small-btn { padding:6px 10px; background:transparent; border:1px solid var(--accent2); color:var(--accent2); font-family:'Rajdhani',sans-serif; font-size:0.8rem; font-weight:700; cursor:pointer; transition:all 0.2s; }
+  .small-btn:hover { background:var(--accent2); color:var(--bg); }
+  .small-btn.danger { border-color:var(--danger); color:var(--danger); }
+  .small-btn.danger:hover { background:var(--danger); color:#fff; }
+
+  .mode-indicator {
+    position:absolute; top:10px; right:10px; background:var(--panel2);
+    border:1px solid var(--warn); color:var(--warn); padding:4px 10px;
+    font-family:'Share Tech Mono',monospace; font-size:0.7rem; z-index:10;
+  }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<div class="header">
+  <div class="logo">SECURE PACKET <span>SIMULATOR</span></div>
+  <div class="header-status">
+    <span><span class="status-dot"></span>SYSTEM ONLINE</span>
+    <span id="clock" style="color:var(--dim)"></span>
+    <span style="color:var(--accent2)" id="node-count">NODES: 8</span>
+  </div>
+</div>
+
+<!-- MAIN GRID -->
+<div class="main">
+
+  <!-- LEFT: NODE PICKER -->
+  <div class="panel left-panel">
+    <div class="panel-header"><span class="panel-icon">🖥</span> NETWORK NODES</div>
+    <div class="panel-body">
+      <!-- Add Node -->
+      <div class="add-node-form">
+        <div class="section-title">ADD DEVICE</div>
+        <div class="ctrl-group">
+          <div class="ctrl-label">Device Name</div>
+          <input class="ctrl-input" id="new-node-name" placeholder="e.g. PC-D">
+        </div>
+        <div class="ctrl-group">
+          <div class="ctrl-label">Device Type</div>
+          <select class="ctrl-select" id="new-node-type">
+            <option value="PC">PC / Workstation</option>
+            <option value="Router">Router</option>
+            <option value="Switch">Switch</option>
+            <option value="Server">Server</option>
+            <option value="Firewall">Firewall</option>
+          </select>
+        </div>
+        <div class="inline-inputs">
+          <button class="small-btn" onclick="addNode()">+ ADD</button>
+          <button class="small-btn danger" onclick="removeSelectedNode()">REMOVE</button>
+        </div>
+      </div>
+
+      <div class="section-title">ADD LINK</div>
+      <div class="add-node-form" style="margin-bottom:10px">
+        <div class="inline-inputs" style="margin-bottom:6px">
+          <input class="ctrl-input" id="edge-from" placeholder="From">
+          <input class="ctrl-input" id="edge-to" placeholder="To">
+          <input class="ctrl-input" id="edge-weight" placeholder="Cost" style="max-width:60px">
+        </div>
+        <button class="small-btn" onclick="addEdge()" style="width:100%">+ LINK</button>
+      </div>
+
+      <div class="section-title">DEVICES</div>
+      <div id="node-list"></div>
+    </div>
+  </div>
+
+  <!-- CENTER TOP: NETWORK TOPOLOGY -->
+  <div class="panel center-top">
+    <div class="panel-header"><span class="panel-icon">🌐</span> NETWORK TOPOLOGY — LIVE VIEW</div>
+    <div id="cy"></div>
+    <div class="canvas-overlay">
+      <button class="canvas-btn" onclick="resetLayout()">↺ RESET</button>
+      <button class="canvas-btn" id="mode-btn" onclick="toggleMode()">✏ EDIT MODE</button>
+      <button class="canvas-btn" onclick="runMST()">MST VIEW</button>
+      <button class="canvas-btn" onclick="runDijkstra()">DIJKSTRA VIEW</button>
+    </div>
+    <div class="mode-indicator" id="mode-ind" style="display:none">EDIT MODE — Click edges to remove</div>
+  </div>
+
+  <!-- CENTER BOTTOM: RESULTS -->
+  <div class="panel center-bottom">
+    <div class="tabs" id="result-tabs">
+      <div class="tab active" onclick="switchTab('packets')">PACKETS</div>
+      <div class="tab" onclick="switchTab('path')">ROUTING</div>
+      <div class="tab" onclick="switchTab('sort')">SORTING</div>
+      <div class="tab" onclick="switchTab('knapsack')">BANDWIDTH</div>
+      <div class="tab" onclick="switchTab('security')">SECURITY</div>
+      <div class="tab" onclick="switchTab('log')">LOG</div>
+    </div>
+
+    <div class="loading" id="loading"><div class="spinner"></div><br>SIMULATING...</div>
+
+    <div class="tab-content active" id="tab-packets">
+      <div class="stats-grid" id="stats-grid">
+        <div class="stat-card"><div class="stat-val" id="s-total">—</div><div class="stat-lbl">TOTAL PACKETS</div></div>
+        <div class="stat-card"><div class="stat-val green" id="s-tx">—</div><div class="stat-lbl">TRANSMITTED</div></div>
+        <div class="stat-card"><div class="stat-val red" id="s-lost">—</div><div class="stat-lbl">LOST</div></div>
+        <div class="stat-card"><div class="stat-val warn" id="s-retry">—</div><div class="stat-lbl">RETRANSMITTED</div></div>
+      </div>
+      <div class="section-title" style="padding:0 10px">PACKET STRIP</div>
+      <div class="packet-strip" id="packet-strip">
+        <span style="color:var(--dim);font-size:0.8rem;padding:10px">Run simulation to see packets...</span>
+      </div>
+    </div>
+
+    <div class="tab-content" id="tab-path">
+      <div class="section-title">DIJKSTRA — SHORTEST + SAFE PATH</div>
+      <div class="path-display" id="path-display">
+        <span style="color:var(--dim);font-size:0.8rem">No path computed yet...</span>
+      </div>
+      <div style="padding:0 10px;margin-top:8px">
+        <span style="color:var(--dim);font-size:0.75rem;font-family:monospace">Path Cost: </span>
+        <span id="path-cost" style="color:var(--accent);font-family:monospace;font-weight:700">—</span>
+      </div>
+      <hr class="divider">
+      <div class="section-title" style="padding:0 10px">MST EDGES (KRUSKAL)</div>
+      <div class="step-list" id="mst-display" style="padding:0 10px"></div>
+    </div>
+
+    <div class="tab-content" id="tab-sort">
+      <div class="section-title">PACKET SORTING STEPS</div>
+      <div style="padding:0 10px;margin-bottom:8px">
+        <span style="color:var(--dim);font-size:0.75rem">Before: </span><span id="sort-before" style="font-family:monospace;font-size:0.75rem;color:var(--warn)">—</span><br>
+        <span style="color:var(--dim);font-size:0.75rem">After: </span><span id="sort-after" style="font-family:monospace;font-size:0.75rem;color:var(--accent2)">—</span><br>
+        <span style="color:var(--dim);font-size:0.75rem">Algorithm: </span><span id="sort-algo-used" style="color:var(--accent);font-family:monospace;font-size:0.75rem">—</span>
+      </div>
+      <div class="step-list" id="sort-steps"></div>
+    </div>
+
+    <div class="tab-content" id="tab-knapsack">
+      <div class="section-title">KNAPSACK — BANDWIDTH OPTIMIZATION</div>
+      <div style="padding:0 10px">
+        <div class="stat-card" style="margin-bottom:8px">
+          <div class="stat-val" id="k-selected">—</div>
+          <div class="stat-lbl">SELECTED PACKETS</div>
+        </div>
+        <div class="stat-val" id="k-bw" style="font-family:monospace;font-size:0.9rem;color:var(--accent2)">BW Used: —</div>
+        <div style="margin-top:8px;color:var(--dim);font-size:0.75rem">Selected Packet IDs:</div>
+        <div id="k-ids" style="font-family:monospace;font-size:0.8rem;color:var(--accent);margin-top:4px">—</div>
+      </div>
+    </div>
+
+    <div class="tab-content" id="tab-security">
+      <div class="section-title">SECURITY LAYER</div>
+      <div style="padding:0 10px" id="sec-content">
+        <div class="sec-badge sec-ok">🔒 ENCRYPTION: XOR ACTIVE</div>
+        <div style="margin-top:8px;color:var(--dim);font-size:0.75rem">Unauthorized Nodes:</div>
+        <div id="unauth-nodes" style="font-family:monospace;color:var(--danger);font-size:0.8rem;margin-top:4px">None detected</div>
+        <hr class="divider">
+        <div class="section-title">RECOVERED MESSAGE</div>
+        <div id="recovered-msg" style="font-family:monospace;font-size:0.85rem;color:var(--accent2);padding:8px;background:var(--panel2);border:1px solid var(--border);word-break:break-all">—</div>
+        <div id="match-status" style="margin-top:6px;font-size:0.75rem"></div>
+      </div>
+    </div>
+
+    <div class="tab-content" id="tab-log">
+      <div class="log-container" id="log-container">
+        <div class="log-line"><span class="log-time">00:00:00</span><span class="log-type lt-info">[BOOT]</span><span class="log-msg">Secure Packet Simulator initialized</span></div>
+        <div class="log-line"><span class="log-time">00:00:01</span><span class="log-type lt-ok">[NET]</span><span class="log-msg">Default network topology loaded — 8 nodes</span></div>
+        <div class="log-line"><span class="log-time">00:00:01</span><span class="log-type lt-info">[ALG]</span><span class="log-msg">Algorithms ready: Dijkstra, Kruskal, QuickSort, MergeSort, Knapsack</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT: CONFIG PANEL -->
+  <div class="panel right-panel">
+    <div class="panel-header"><span class="panel-icon">⚙</span> SIMULATION CONFIG</div>
+    <div class="panel-body">
+      <div class="ctrl-group">
+        <div class="ctrl-label">Message to Send</div>
+        <input class="ctrl-input" id="cfg-message" value="Hello Secure Network! Data Transfer Active." placeholder="Enter message...">
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-label">Source Node</div>
+        <select class="ctrl-select" id="cfg-source"></select>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-label">Destination Node</div>
+        <select class="ctrl-select" id="cfg-dest"></select>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-label">Packet Size (bytes): <span class="ctrl-range-val" id="pkt-size-val">8</span></div>
+        <input type="range" class="ctrl-range" id="cfg-pkt-size" min="2" max="20" value="8" oninput="document.getElementById('pkt-size-val').textContent=this.value">
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-label">Packet Loss Rate: <span class="ctrl-range-val" id="loss-val">20%</span></div>
+        <input type="range" class="ctrl-range" id="cfg-loss" min="0" max="80" value="20" oninput="document.getElementById('loss-val').textContent=this.value+'%'">
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-label">Bandwidth Limit: <span class="ctrl-range-val" id="bw-val">30</span></div>
+        <input type="range" class="ctrl-range" id="cfg-bw" min="10" max="100" value="30" oninput="document.getElementById('bw-val').textContent=this.value">
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-label">Sorting Algorithm</div>
+        <select class="ctrl-select" id="cfg-sort">
+          <option value="quick">Quick Sort</option>
+          <option value="merge">Merge Sort</option>
+          <option value="parallel">Parallel Merge Sort</option>
+        </select>
+      </div>
+
+      <div class="ctrl-group">
+        <label class="ctrl-check">
+          <input type="checkbox" id="cfg-encrypt" checked>
+          <span>Enable XOR Encryption</span>
+        </label>
+      </div>
+
+      <button class="sim-btn" onclick="runSimulation()">▶ RUN SIMULATION</button>
+
+      <hr class="divider" style="margin-top:14px">
+      <div class="section-title">ALGORITHM LEGEND</div>
+      <div style="font-size:0.72rem;color:var(--dim);line-height:1.8;font-family:'Share Tech Mono',monospace">
+        <div>🔵 Dijkstra → Safe Routing</div>
+        <div>🟢 Kruskal → Min Cost Network</div>
+        <div>🟡 QuickSort → Packet Order</div>
+        <div>🟠 MergeSort → Parallel Sort</div>
+        <div>🔴 Knapsack → BW Optimizer</div>
+        <div> XOR → Data Encryption</div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ─────────────────────────
+// NETWORK STATE
+// ─────────────────────────
+let networkNodes = {{ nodes|safe }};
+let networkGraph = {{ graph|safe }};
+let networkEdges = []; // will be filled
+let cy;
+let editMode = false;
+let selectedNodeId = null;
+
+// Build edges from graph
+function buildEdgesFromGraph(graph) {
+  const edges = [];
+  const seen = new Set();
+  for (const [u, neighbors] of Object.entries(graph)) {
+    for (const [v, w] of Object.entries(neighbors)) {
+      const key = [u,v].sort().join('--');
+      if (!seen.has(key)) { seen.add(key); edges.push({from:u, to:v, weight:w}); }
+    }
+  }
+  return edges;
+}
+
+networkEdges = buildEdgesFromGraph(networkGraph);
+
+const NODE_ICONS = {PC:'🖥', Router:'📡', Switch:'🔀', Server:'🗄', Firewall:'🛡'};
+function nodeType(name) {
+  if (name.includes('Router')) return 'Router';
+  if (name.includes('Switch')) return 'Switch';
+  if (name.includes('Server')) return 'Server';
+  if (name.includes('Firewall')) return 'Firewall';
+  return 'PC';
+}
+
+// ─────────────────────────
+// CYTOSCAPE INIT
+// ─────────────────────────
+function initCytoscape() {
+  const elements = [];
+  networkNodes.forEach(n => {
+    elements.push({data: {id: n, label: n, type: nodeType(n)}});
+  });
+  networkEdges.forEach(e => {
+    elements.push({data: {id: e.from+'--'+e.to, source: e.from, target: e.to, weight: e.weight, label: ''+e.weight}});
+  });
+
+  cy = cytoscape({
+    container: document.getElementById('cy'),
+    elements: elements,
+    style: [
+      {selector: 'node', style: {
+        'background-color': '#091622',
+        'border-width': 2, 'border-color': '#00d4ff',
+        'label': 'data(label)',
+        'color': '#c8e8f8', 'font-size': 10, 'font-family': 'Share Tech Mono, monospace',
+        'text-valign': 'bottom', 'text-halign': 'center', 'text-margin-y': 4,
+        'width': 40, 'height': 40,
+        'background-image': 'none',
+      }},
+      {selector: 'node[type="Router"]', style: {'border-color': '#ffaa00', 'background-color': '#1a1200'}},
+      {selector: 'node[type="Server"]', style: {'border-color': '#00ff88', 'background-color': '#001a0e'}},
+      {selector: 'node[type="Switch"]', style: {'border-color': '#aa88ff', 'background-color': '#0d0a1f'}},
+      {selector: 'node[type="Firewall"]', style: {'border-color': '#ff4444', 'background-color': '#1a0404'}},
+      {selector: 'node:selected', style: {'border-color': '#ffffff', 'border-width': 3}},
+      {selector: 'edge', style: {
+        'width': 2, 'line-color': '#1a3a55', 'target-arrow-color': '#1a3a55',
+        'target-arrow-shape': 'triangle', 'curve-style': 'bezier',
+        'label': 'data(label)', 'color': '#4a7a9a', 'font-size': 9,
+        'font-family': 'Share Tech Mono, monospace', 'text-background-color': '#050c12',
+        'text-background-opacity': 1, 'text-background-padding': 2,
+      }},
+      {selector: '.path-edge', style: {  'line-color': '#ff4444','width': 3,'target-arrow-color': '#ff4444','z-index': 999}},
+      {selector: '.path-node', style: {  'border-color': '#00d4ff', 'background-color': '#091622'}},
+      {selector: '.mst-edge', style: {'line-color': '#00ff88', 'width': 3}},
+      {selector: '.dijkstra-edge', style: {'line-color': '#ff0000','target-arrow-color': '#ff0000','width': 4
+}},
+    ],
+    layout: {name: 'cose', animate: false, padding: 40, nodeRepulsion: 6000, idealEdgeLength: 100},
+    userZoomingEnabled: true,
+    userPanningEnabled: true,
+  });
+
+  cy.on('tap', 'node', function(e) {
+    const id = e.target.id();
+    selectNode(id);
+  });
+  cy.on('tap', 'edge', function(e) {
+    if (editMode) {
+      if (confirm('Remove edge ' + e.target.id() + '?')) {
+        const parts = e.target.id().split('--');
+        removeEdgeFromState(parts[0], parts[1]);
+        cy.remove(e.target);
+      }
+    }
+  });
+}
+
+function selectNode(id) {
+  selectedNodeId = id;
+  document.querySelectorAll('.node-item').forEach(el => {
+    el.classList.toggle('selected', el.dataset.node === id);
+  });
+  cy.$('node').removeClass('path-node');
+  cy.$('#'+id).addClass('path-node');
+}
+
+function resetLayout() {
+  cy.layout({name: 'cose', animate: true, padding: 40, nodeRepulsion: 6000, idealEdgeLength: 100}).run();
+  cy.elements().removeClass('path-edge path-node mst-edge');
+}
+
+function toggleMode() {
+  editMode = !editMode;
+  document.getElementById('mode-btn').classList.toggle('active', editMode);
+  document.getElementById('mode-ind').style.display = editMode ? 'block' : 'none';
+}
+
+function runMST() {
+  cy.edges().removeClass('path-edge mst-edge');
+  const mstEdges = document.getElementById('mst-display').querySelectorAll('.step-item');
+  // highlight mst from last result
+  if (window.lastMST) {
+    window.lastMST.forEach(e => {
+      const sel = cy.$('#'+e.u+'--'+e.v+', #'+e.v+'--'+e.u);
+      sel.addClass('mst-edge');
+    });
+    addLog('ok', '[MST]', 'Minimum Spanning Tree highlighted in green');
+  }
+}
+function runDijkstra() {
+  cy.elements().removeClass('mst-edge path-edge path-node');
+
+  if (window.lastPath && window.lastPath.length > 0) {
+
+    // Highlight nodes
+    window.lastPath.forEach(n => {
+      cy.$('#' + n).addClass('path-node');
+    });
+
+    // Highlight edges
+    for (let i = 0; i < window.lastPath.length - 1; i++) {
+      const u = window.lastPath[i];
+      const v = window.lastPath[i + 1];
+
+      const edge = cy.$('#' + u + '--' + v + ', #' + v + '--' + u);
+      edge.addClass('path-edge');
+    }
+
+    cy.style().update(); // 🔥 IMPORTANT LINE
+
+    addLog('ok', '[DIJKSTRA]', 'Shortest path highlighted in RED');
+  }
+}
+
+
+// ─────────────────────────
+// NODE MANAGEMENT
+// ─────────────────────────
+function renderNodeList() {
+  const list = document.getElementById('node-list');
+  list.innerHTML = '';
+  networkNodes.forEach(n => {
+    const type = nodeType(n);
+    const div = document.createElement('div');
+    div.className = 'node-item' + (n === selectedNodeId ? ' selected' : '');
+    div.dataset.node = n;
+    div.innerHTML = `<span class="node-icon">${NODE_ICONS[type]||'🖥'}</span>
+      <div class="node-info"><div class="node-name">${n}</div><div class="node-type">${type.toUpperCase()}</div></div>
+      <span class="node-status ns-online">ONLINE</span>`;
+    div.onclick = () => selectNode(n);
+    list.appendChild(div);
+  });
+  document.getElementById('node-count').textContent = 'NODES: ' + networkNodes.length;
+  updateSelects();
+}
+
+function updateSelects() {
+  ['cfg-source','cfg-dest'].forEach(id => {
+    const sel = document.getElementById(id);
+    const val = sel.value;
+    sel.innerHTML = networkNodes.map(n => `<option value="${n}">${n}</option>`).join('');
+    if (networkNodes.includes(val)) sel.value = val;
+  });
+  if (document.getElementById('cfg-source').value === document.getElementById('cfg-dest').value && networkNodes.length > 1) {
+    document.getElementById('cfg-dest').value = networkNodes[networkNodes.length-1];
+  }
+}
+
+function addNode() {
+  const name = document.getElementById('new-node-name').value.trim();
+  if (!name || networkNodes.includes(name)) { alert('Invalid or duplicate name'); return; }
+  networkNodes.push(name);
+  networkGraph[name] = {};
+  cy.add({data: {id: name, label: name, type: nodeType(name)}});
+  cy.layout({name:'cose', animate:true, padding:40}).run();
+  renderNodeList();
+  addLog('ok', '[NODE]', 'Added device: ' + name);
+  document.getElementById('new-node-name').value = '';
+}
+
+function removeSelectedNode() {
+  if (!selectedNodeId) { alert('Select a node first'); return; }
+  const id = selectedNodeId;
+  networkNodes = networkNodes.filter(n => n !== id);
+  delete networkGraph[id];
+  for (const u of Object.keys(networkGraph)) delete networkGraph[u][id];
+  networkEdges = networkEdges.filter(e => e.from !== id && e.to !== id);
+  cy.remove('#'+id);
+  selectedNodeId = null;
+  renderNodeList();
+  addLog('warn', '[NODE]', 'Removed device: ' + id);
+}
+
+function addEdge() {
+  const from = document.getElementById('edge-from').value.trim();
+  const to = document.getElementById('edge-to').value.trim();
+  const weight = parseInt(document.getElementById('edge-weight').value) || 1;
+  if (!networkNodes.includes(from) || !networkNodes.includes(to) || from === to) {
+    alert('Invalid nodes'); return;
+  }
+  networkGraph[from] = networkGraph[from] || {};
+  networkGraph[to] = networkGraph[to] || {};
+  networkGraph[from][to] = weight;
+  networkGraph[to][from] = weight;
+  networkEdges.push({from, to, weight});
+  cy.add({data: {id: from+'--'+to, source: from, target: to, weight, label: ''+weight}});
+  addLog('ok', '[LINK]', `Added link ${from} ↔ ${to} (cost: ${weight})`);
+  ['edge-from','edge-to','edge-weight'].forEach(id => document.getElementById(id).value='');
+}
+
+function removeEdgeFromState(u, v) {
+  delete networkGraph[u][v];
+  delete networkGraph[v][u];
+  networkEdges = networkEdges.filter(e => !((e.from===u&&e.to===v)||(e.from===v&&e.to===u)));
+}
+
+// ─────────────────────────
+// SIMULATION
+// ─────────────────────────
+async function runSimulation() {
+  const msg = document.getElementById('cfg-message').value;
+  const src = document.getElementById('cfg-source').value;
+  const dst = document.getElementById('cfg-dest').value;
+
+  if (!msg || !src || !dst) { alert('Fill all fields'); return; }
+
+  document.getElementById('loading').classList.add('show');
+  addLog('info', '[SIM]', `Starting simulation: ${src} → ${dst}`);
+
+  const customEdges = networkEdges.map(e => ({from: e.from, to: e.to, weight: e.weight}));
+
+  try {
+    const resp = await fetch('/api/simulate/', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json', 'X-CSRFToken': getCookie('csrftoken')},
+      body: JSON.stringify({
+        message: msg,
+        source: src,
+        destination: dst,
+        packet_size: parseInt(document.getElementById('cfg-pkt-size').value),
+        loss_rate: parseInt(document.getElementById('cfg-loss').value) / 100,
+        bandwidth: parseInt(document.getElementById('cfg-bw').value),
+        sort_algo: document.getElementById('cfg-sort').value,
+        encrypt: document.getElementById('cfg-encrypt').checked,
+        custom_nodes: networkNodes,
+        custom_edges: customEdges,
+      })
+    });
+    const data = await resp.json();
+    displayResults(data, src, dst);
+  } catch(e) {
+    addLog('err', '[ERR]', 'Simulation failed: ' + e.message);
+  }
+  document.getElementById('loading').classList.remove('show');
+}
+
+function displayResults(d, src, dst) {
+
+  // Store path
+  window.lastPath = d.path;
+
+  // Stats
+  document.getElementById('s-total').textContent = d.total_packets;
+  document.getElementById('s-tx').textContent = d.transmitted_count;
+  document.getElementById('s-lost').textContent = d.lost_ids.length;
+  document.getElementById('s-retry').textContent = d.retransmitted_count;
+
+  // Packet strip
+  const strip = document.getElementById('packet-strip');
+  strip.innerHTML = '';
+
+  d.packets.forEach(p => {
+    const isLost = d.lost_ids.includes(p.id);
+
+    const div = document.createElement('div');
+    div.className = 'pkt ' + (isLost ? 'pkt-lost' : 'pkt-ok');
+    div.textContent = '#' + p.id + ' : ' + (p.encrypted ? p.data : p.original);
+    div.setAttribute('data-tip',`ID:${p.id} Data: "${p.encrypted ? p.data : p.original}" Mode: ${p.encrypted ? 'Encrypted ' : 'Plain Text'}`);
+    strip.appendChild(div);
+
+    if (isLost) {
+      const r = document.createElement('div');
+      r.className = 'pkt pkt-retry';
+      r.textContent = '↺'+p.id;
+      strip.appendChild(r);
+    }
+  });
+
+  // =========================
+  // ROUTING (ONLY TEXT VIEW)
+  // =========================
+  const pathDisp = document.getElementById('path-display');
+  pathDisp.innerHTML = '';
+
+  if (d.path && d.path.length > 0) {
+    d.path.forEach((n, i) => {
+      const span = document.createElement('span');
+      span.className = 'path-node'; // only UI, graph pe effect nahi
+      span.textContent = n;
+      pathDisp.appendChild(span);
+
+      if (i < d.path.length-1) {
+        const arr = document.createElement('span');
+        arr.className = 'path-arrow';
+        arr.textContent = ' → ';
+        pathDisp.appendChild(arr);
+      }
+    });
+
+    // ❗ IMPORTANT: graph se sab highlight remove
+    cy.elements().removeClass('path-edge mst-edge dijkstra-edge');
+
+    // ❗ DEFAULT: blue path (optional)
+    for (let i = 0; i < d.path.length - 1; i++) {
+      const u = d.path[i];
+      const v = d.path[i + 1];
+
+      cy.$(`#${u}--${v}, #${v}--${u}`).addClass('path-edge');
+    }
+
+  } else {
+    pathDisp.innerHTML = '<span style="color:var(--danger)">No path found!</span>';
+  }
+
+  document.getElementById('path-cost').textContent =
+    d.path_cost >= 0 ? d.path_cost : 'Unreachable';
+
+  // =========================
+  // MST
+  // =========================
+  const mstDiv = document.getElementById('mst-display');
+  mstDiv.innerHTML = '';
+
+  window.lastMST = d.mst;
+
+  d.mst.forEach(e => {
+    const div = document.createElement('div');
+    div.className = 'step-item';
+    div.textContent = `${e.u} ↔ ${e.v}  (cost: ${e.w})`;
+    mstDiv.appendChild(div);
+  });
+
+  // =========================
+  // SORT
+  // =========================
+  document.getElementById('sort-before').textContent =
+    '[' + d.shuffled_order.join(', ') + ']';
+
+  document.getElementById('sort-after').textContent =
+    '[' + d.sorted_order.join(', ') + ']';
+
+  document.getElementById('sort-algo-used').textContent =
+    d.sort_algo_used;
+
+  const sortSteps = document.getElementById('sort-steps');
+  sortSteps.innerHTML = '';
+
+  (d.sort_steps || []).forEach((s, i) => {
+    const div = document.createElement('div');
+    div.className = 'step-item';
+
+    if (s.pivot !== undefined)
+      div.textContent = `Step ${i+1}: pivot=${s.pivot} L=[${s.left}] R=[${s.right}]`;
+    else
+      div.textContent = `Step ${i+1}: merged [${s.merged}]`;
+
+    sortSteps.appendChild(div);
+  });
+
+  // =========================
+  // KNAPSACK
+  // =========================
+  document.getElementById('k-selected').textContent =
+    d.knapsack_selected.length;
+
+  document.getElementById('k-bw').textContent =
+    `BW Used: ${d.bandwidth_used} / ${document.getElementById('cfg-bw').value}`;
+
+  document.getElementById('k-ids').textContent =
+    d.knapsack_selected.join(', ') || 'None';
+
+  // =========================
+  // SECURITY
+  // =========================
+  const unauth = d.unauthorized_nodes || [];
+
+  document.getElementById('unauth-nodes').textContent =
+    unauth.length ? unauth.join(', ') : 'None detected';
+
+  document.getElementById('recovered-msg').textContent =
+    d.recovered_message || '—';
+
+  const matchEl = document.getElementById('match-status');
+
+  if (d.success)
+    matchEl.innerHTML = '<span style="color:var(--accent2)">✓ Message recovered successfully!</span>';
+  else
+    matchEl.innerHTML = '<span style="color:var(--danger)">⚠ Partial recovery</span>';
+
+  // =========================
+  // LOGS
+  // =========================
+  addLog('info', '[PKT]', `${d.total_packets} packets created`);
+  addLog('ok', '[ROUTE]', `Path: ${(d.path||[]).join(' → ')}`);
+  addLog('ok', '[SORT]', `${d.sort_algo_used} done`);
+
+  if (d.lost_ids.length)
+    addLog('warn', '[LOSS]', `${d.lost_ids.length} packets lost`);
+
+  if (d.retransmitted_count)
+    addLog('warn', '[RTX]', `${d.retransmitted_count} retransmitted`);
+
+  addLog('ok', '[DONE]', d.success ? 'Recovered ✓' : 'Partial ⚠');
+
+  switchTab('packets');
+}
+// ─────────────────────────
+// TABS
+// ─────────────────────────
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach((t,i) => {
+    const names = ['packets','path','sort','knapsack','security','log'];
+    t.classList.toggle('active', names[i] === name);
+  });
+  document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+  document.getElementById('tab-'+name).classList.add('active');
+}
+
+// ─────────────────────────
+// LOG
+// ─────────────────────────
+function addLog(type, tag, msg) {
+  const log = document.getElementById('log-container');
+  const now = new Date().toTimeString().slice(0,8);
+  const div = document.createElement('div');
+  div.className = 'log-line';
+  const cls = {info:'lt-info', ok:'lt-ok', warn:'lt-warn', err:'lt-err'}[type] || 'lt-info';
+  div.innerHTML = `<span class="log-time">${now}</span><span class="log-type ${cls}">${tag}</span><span class="log-msg">${msg}</span>`;
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+}
+
+// ─────────────────────────
+// CLOCK
+// ─────────────────────────
+function updateClock() {
+  document.getElementById('clock').textContent = new Date().toLocaleTimeString();
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// ─────────────────────────
+// CSRF
+// ─────────────────────────
+function getCookie(name) {
+  let val = null;
+  document.cookie.split(';').forEach(c => {
+    c = c.trim();
+    if (c.startsWith(name+'=')) val = decodeURIComponent(c.slice(name.length+1));
+  });
+  return val;
+}
+
+// ─────────────────────────
+// INIT
+// ─────────────────────────
+window.onload = () => {
+  initCytoscape();
+  renderNodeList();
+  updateSelects();
+  // Set default source/dest
+  document.getElementById('cfg-source').value = 'PC-A';
+  document.getElementById('cfg-dest').value = 'Server';
+};
+</script>
+</body>
+</html>
